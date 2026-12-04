@@ -71,23 +71,29 @@ jobs:
           ref: ${{ inputs.tag }}
       - name: Last tag
         id: last-tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ inputs.tag }}" != "" ] ; then
-          echo "value=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          if [ "$INPUT_TAG" != "" ] ; then
+          echo "value=$INPUT_TAG" >> "$GITHUB_OUTPUT"
           else
           echo "value=$(git describe --tags --abbrev=0)" >> "$GITHUB_OUTPUT"
           fi
       - name: Build tag structure
         id: tag-structure
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          LAST_TAG: ${{ steps.last-tag.outputs.value }}
         run: |
-          if [ "${{ github.event_name }}" == "pull_request" -a "${{ github.event.pull_request.merged }}" != "true" ] ; then
+          if [ "$EVENT_NAME" == "pull_request" -a "$PR_MERGED" != "true" ] ; then
           cat - >> "$GITHUB_OUTPUT" <<EOF
           tags<<EOT
           type=sha
           type=ref,event=pr
           EOT
           EOF
-          elif [ "${{ github.event_name }}" == "push" ] ; then
+          elif [ "$EVENT_NAME" == "push" ] ; then
           cat - >> "$GITHUB_OUTPUT" <<EOF
           tags<<EOT
           type=semver,pattern={{version}}
@@ -96,7 +102,7 @@ jobs:
           EOT
           EOF
           else
-          TAG="${{ steps.last-tag.outputs.value }}"
+          TAG="$LAST_TAG"
           cat - >> "$GITHUB_OUTPUT" <<EOF
           tags<<EOT
           type=semver,pattern={{version}},value=$TAG
@@ -106,7 +112,7 @@ jobs:
           EOF
           fi
 
-          if [ "${{ github.event_name }}" == "schedule" -o "${{ github.event_name}}" == "workflow_dispatch" ] ; then
+          if [ "$EVENT_NAME" == "schedule" -o "$EVENT_NAME" == "workflow_dispatch" ] ; then
           cat - >> "$GITHUB_OUTPUT" <<EOF
           flavor<<EOFLAV
           latest=true
@@ -165,6 +171,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The GHA cache is only usable (and only worth using) on a PR that is
+      # still open. A release build runs from the *merged* PR's `pull_request`
+      # event, whose ref (refs/pull/N/merge) no longer exists, so its cache
+      # token has no writable scopes and `cache-to` fails the build.
+      - name: Decide on build cache
+        id: cache-policy
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          if [ "$EVENT_NAME" == "pull_request" -a "$PR_MERGED" != "true" ] ; then
+          echo "use-cache=true" >> "$GITHUB_OUTPUT"
+          else
+          echo "use-cache=false" >> "$GITHUB_OUTPUT"
+          fi
       # --- Optional smoke test
       # Opt-in: runs when the calling repo provides `test/smoke.sh`. Builds a
       # single-arch image locally and runs the script against it, so a broken
@@ -181,12 +202,13 @@ jobs:
           build-args: ${{ inputs.build-args }}
           # The pushed image below reuses these layers (same builder, same
           # BuildKit cache) for linux/amd64, so whatever is built here is what
-          # ships. Every non-PR run (schedule, dispatch, push) therefore builds
-          # without a cache so it can't ship stale layers (e.g. old apt-get
-          # output). PR builds keep the cache for speed.
-          no-cache: ${{ github.event_name != 'pull_request' }}
-          cache-from: type=gha,scope=smoke
-          cache-to: type=gha,scope=smoke,mode=max
+          # ships. Every run other than an open PR (schedule, dispatch, push,
+          # and the merged-PR release build) therefore builds without a cache
+          # so it can't ship stale layers (e.g. old apt-get output) and never
+          # tries to write one. Open-PR builds keep the cache for speed.
+          no-cache: ${{ steps.cache-policy.outputs.use-cache != 'true' }}
+          cache-from: ${{ steps.cache-policy.outputs.use-cache == 'true' && 'type=gha,scope=smoke' || '' }}
+          cache-to: ${{ steps.cache-policy.outputs.use-cache == 'true' && 'type=gha,scope=smoke,mode=max' || '' }}
       - name: Smoke test
         if: ${{ steps.smoke-build.outcome == 'success' }}
         run: ./test/smoke.sh smoke-test:local
