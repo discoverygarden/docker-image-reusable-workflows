@@ -52,8 +52,10 @@ Known quirks (document, don't fix in the format):
   on the manifest file on purpose.)
 - No new packages installed for it. If a tool is missing, its lines are simply
   absent.
-- Rebuilds on schedule/dispatch build without a layer cache, so the lines
-  appear. PR builds can be cached and may hide them.
+- The main multi-arch build in `build-image.yml` sets no layer cache, so the
+  lines print on every build. Only the optional smoke build (and the local
+  smoke build in homarus/hypercube/houdini) may reuse a GHA cache on PRs, so
+  its log can omit them.
 
 ## Snippets
 
@@ -79,11 +81,12 @@ awk -v a="$a" '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^o:/{o=substr($0,3)}
 ```
 
 jar (versions from the manifest when the filename has none). Fallback chain:
-`unzip`, then `python3`, then `jar xf` (JDK images). Alpine has a built-in
-`unzip`. Only add the busybox bind-mount (`RUN --mount=type=bind,from=busybox:<pinned>@sha256:...,source=/bin/busybox,target=/tmp/dgi-bb/busybox`
-and the `/tmp/dgi-bb/busybox unzip` step) for a Debian/Ubuntu image that has
-no `unzip` and no `python3`, as solr-image and alpaca-image do; do not
-reference the path without mounting it.
+`unzip`, then `python3`, then `jar xf` (JDK images). Alpine's busybox
+typically provides `unzip` (not verified per image). Only add the busybox
+bind-mount (`RUN --mount=type=bind,from=busybox:<pinned>@sha256:...,source=/bin/busybox,target=/tmp/dgi-bb/busybox`
+and a `/tmp/dgi-bb/busybox unzip -p ...` step before `python3`) for an image
+without `unzip`, as solr-image and alpaca-image do; do not reference the path
+without mounting it.
 
 ```sh
 find / -xdev -name '*.jar' 2>/dev/null | while read -r f; do \
