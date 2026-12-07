@@ -75,7 +75,9 @@ jobs:
           if [ "${{ inputs.tag }}" != "" ] ; then
           echo "value=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
           else
-          echo "value=$(git describe --tags --abbrev=0)" >> "$GITHUB_OUTPUT"
+          # Only version tags count: other tags (e.g. a chart release like solr-user-operator-1.0.5)
+          # are not valid semver and leave docker/metadata-action with no image tags.
+          echo "value=$(git describe --tags --abbrev=0 --match 'v[0-9]*')" >> "$GITHUB_OUTPUT"
           fi
       - name: Build tag structure
         id: tag-structure
